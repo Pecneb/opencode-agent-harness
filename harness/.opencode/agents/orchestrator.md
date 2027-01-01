@@ -1,7 +1,7 @@
 ---
 description: Decomposes a goal into small, non-overlapping backlog tasks in tasks.json
 mode: primary
-model: ollama/glm-5.4
+model: ollama/glm-5.4:cloud
 steps: 12
 permissions:
   - action: edit

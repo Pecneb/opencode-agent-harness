@@ -12,9 +12,9 @@ ROOT: Path = Path(__file__).resolve().parent
 DEFAULT_TASKS_FILE: Path = ROOT / "tasks.json"
 WORKTREES_DIR: Path = ROOT / ".worktrees"
 
-DEFAULT_ORCHESTRATOR_MODEL: str = "ollama/glm-5.4"
-DEFAULT_IMPLEMENTER_MODEL: str = "ollama/minimax-m3.1-flash"
-DEFAULT_REVIEWER_MODEL: str = "ollama/deepseek-v4.1-flash"
+DEFAULT_ORCHESTRATOR_MODEL: str = "ollama/glm-5.4:cloud"
+DEFAULT_IMPLEMENTER_MODEL: str = "ollama/minimax-m3.1-flash:cloud"
+DEFAULT_REVIEWER_MODEL: str = "ollama/deepseek-v4.1-flash:cloud"
 DEFAULT_MAX_ATTEMPTS: int = 3
 
 DEFAULT_GATES: tuple[tuple[str, ...], ...] = (
