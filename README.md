@@ -11,12 +11,15 @@ harness/
 ├── opencode.jsonc              # Ollama provider, model aliases, permissions, CodeGraph toggle
 ├── AGENTS.md                   # Compact architecture contract (FastAPI/SQLAlchemy/PostGIS)
 ├── tasks.json                  # Persistent backlog ledger (single source of truth)
+├── events.jsonl                # Append-only JSONL event log written by loop.py
 ├── .opencode/
 │   └── agents/
 │       ├── orchestrator.md     # Read-only planner -> writes/re-plans tasks.json
 │       ├── implementer.md      # Scoped coder -> executes ONE task in an isolated worktree
 │       └── reviewer.md         # Read-only reviewer -> inspects git diff vs. task spec
 └── loop.py                     # Conductor loop (worktrees, gates, retries, auto re-plan)
+
+src/harness_tui/               # Read-only Rich dashboard (loaders -> stats -> render)
 ```
 
 ### Why This Design Stays Lean
@@ -93,6 +96,17 @@ python harness/loop.py "Add healthcheck endpoint returning DB connectivity"
 | `--orchestrator-model` | `ollama/glm-5.4` | Model used for planning and re-planning blocked tasks. |
 | `--implementer-model` | `ollama/minimax-m3.1-flash` | Model used for task package implementation. |
 | `--reviewer-model` | `ollama/deepseek-v4.1-flash` | Model used for read-only diff review. |
+
+### 4. Live dashboard (read-only)
+
+```bash
+PYTHONPATH=src python -m harness_tui          # live view, Ctrl+C to exit
+PYTHONPATH=src python -m harness_tui --once   # single snapshot and exit
+```
+
+The dashboard only reads `harness/tasks.json` and `harness/events.jsonl`; it never writes.
+`harness/loop.py` appends every event to `harness/events.jsonl`, so the live view follows the loop.
+Use `--tasks-file` / `--events-file` to point at other ledgers and `--refresh-per-second` to change the poll rate.
 
 ## How the Loop Works
 
