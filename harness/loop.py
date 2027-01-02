@@ -209,7 +209,7 @@ def run_implementer(task: Task, worktree_path: Path, model: str) -> None:
     if task.last_error:
         prompt += f"\nPrevious attempt failed with:\n{task.last_error}\nFix this cleanly."
     res: subprocess.CompletedProcess[str] = run_cmd(
-        ["opencode", "run", "--auto", "--archived", "--model", model, "--dir", str(worktree_path), prompt],
+        ["opencode", "run", "--auto", "--archived", "--model", model, prompt],
         cwd=worktree_path,
     )
     if res.returncode != 0:
@@ -234,8 +234,6 @@ def run_reviewer(task: Task, worktree_path: Path, model: str) -> ReviewResult:
             "--archived",
             "--model",
             model,
-            "--dir",
-            str(worktree_path),
             prompt,
         ],
         cwd=worktree_path,
