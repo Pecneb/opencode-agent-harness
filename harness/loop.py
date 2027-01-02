@@ -4,17 +4,21 @@ import argparse
 import json
 import subprocess
 import sys
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 ROOT: Path = Path(__file__).resolve().parent
 DEFAULT_TASKS_FILE: Path = ROOT / "tasks.json"
+DEFAULT_EVENTS_FILE: Path = ROOT / "events.jsonl"
 WORKTREES_DIR: Path = ROOT / ".worktrees"
 
-DEFAULT_ORCHESTRATOR_MODEL: str = "ollama/glm-5.4"
-DEFAULT_IMPLEMENTER_MODEL: str = "ollama/minimax-m3.1-flash"
-DEFAULT_REVIEWER_MODEL: str = "ollama/deepseek-v4.1-flash"
+MAX_DETAIL_LEN: int = 200
+
+DEFAULT_ORCHESTRATOR_MODEL: str = "ollama/glm-5.4:cloud"
+DEFAULT_IMPLEMENTER_MODEL: str = "ollama/minimax-m3.1-flash:cloud"
+DEFAULT_REVIEWER_MODEL: str = "ollama/deepseek-v4.1-flash:cloud"
 DEFAULT_MAX_ATTEMPTS: int = 3
 
 DEFAULT_GATES: tuple[tuple[str, ...], ...] = (
@@ -78,11 +82,24 @@ class ReviewResult:
 
 
 @dataclass(slots=True, frozen=True)
+class HarnessEvent:
+    """Single structured record appended to the JSONL harness event log."""
+
+    event: str
+    ts: float
+    task: str | None = None
+    attempt: int | None = None
+    duration_s: float | None = None
+    detail: str | None = None
+
+
+@dataclass(slots=True, frozen=True)
 class HarnessConfig:
     """Runtime configuration parsed from CLI arguments."""
 
     goal: str | None
     tasks_file: Path
+    events_file: Path
     plan_only: bool
     max_attempts: int
     orchestrator_model: str
@@ -111,13 +128,60 @@ def save_tasks(tasks_file: Path, tasks: list[Task]) -> None:
     tasks_file.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def append_event(events_file: Path, event: HarnessEvent) -> None:
+    """Append one event as a single JSON line; never truncate or rewrite the log."""
+    events_file.parent.mkdir(parents=True, exist_ok=True)
+    with events_file.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(asdict(event), sort_keys=True) + "\n")
+
+
+def emit_event(
+    events_file: Path,
+    event: str,
+    *,
+    task: str | None = None,
+    attempt: int | None = None,
+    duration_s: float | None = None,
+    detail: str | None = None,
+) -> None:
+    """Stamp the current time on an event and append it to the event log."""
+    append_event(
+        events_file,
+        HarnessEvent(
+            event=event,
+            ts=time.time(),
+            task=task,
+            attempt=attempt,
+            duration_s=duration_s,
+            detail=detail,
+        ),
+    )
+
+
+def clip_detail(text: str) -> str:
+    """Trim a detail string to MAX_DETAIL_LEN characters."""
+    return text[:MAX_DETAIL_LEN]
+
+
+def first_line(text: str) -> str:
+    """Return the first non-empty line of text, stripped."""
+    for line in text.splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def first_issue(review_result: ReviewResult) -> str:
+    """Return the first reviewer issue, or an empty string when none exist."""
+    return review_result.issues[0] if review_result.issues else ""
+
+
 def ready_tasks(tasks: list[Task]) -> list[Task]:
     done_ids: set[str] = {task.id for task in tasks if task.status == "done"}
     return [
         task
         for task in tasks
-        if task.status == "todo"
-        and all(dep in done_ids for dep in task.depends_on)
+        if task.status == "todo" and all(dep in done_ids for dep in task.depends_on)
     ]
 
 
@@ -202,14 +266,12 @@ def run_gates(cwd: Path, extra_cmd: str | None) -> GateResult:
 
 def run_implementer(task: Task, worktree_path: Path, model: str) -> None:
     prompt: str = (
-        f"Task {task.id}: {task.title}\n"
-        f"Spec: {task.spec}\n"
-        f"files_owned: {task.files_owned}\n"
+        f"Task {task.id}: {task.title}\nSpec: {task.spec}\nfiles_owned: {task.files_owned}\n"
     )
     if task.last_error:
         prompt += f"\nPrevious attempt failed with:\n{task.last_error}\nFix this cleanly."
     res: subprocess.CompletedProcess[str] = run_cmd(
-        ["opencode", "run", "--auto", "--archived", "--model", model, "--dir", str(worktree_path), prompt],
+        ["opencode", "run", "--auto", "--archived", "--model", model, prompt],
         cwd=worktree_path,
     )
     if res.returncode != 0:
@@ -234,8 +296,6 @@ def run_reviewer(task: Task, worktree_path: Path, model: str) -> ReviewResult:
             "--archived",
             "--model",
             model,
-            "--dir",
-            str(worktree_path),
             prompt,
         ],
         cwd=worktree_path,
@@ -265,6 +325,13 @@ def handle_failure(
         save_tasks(config.tasks_file, tasks)
         if not task.replanned:
             print(f"[{task.id}] Hit max attempts; invoking Orchestrator to re-plan.")
+            emit_event(
+                config.events_file,
+                "replan_requested",
+                task=task.id,
+                attempt=task.attempts,
+                detail=clip_detail(f"attempts={task.attempts}"),
+            )
             replan_blocked_task(
                 task=task,
                 max_attempts=config.max_attempts,
@@ -298,6 +365,12 @@ def parse_args(argv: list[str] | None = None) -> HarnessConfig:
         help="Path to the task backlog JSON file (default: tasks.json).",
     )
     parser.add_argument(
+        "--events-file",
+        type=Path,
+        default=DEFAULT_EVENTS_FILE,
+        help="Path to the JSONL event log (default: events.jsonl).",
+    )
+    parser.add_argument(
         "--max-attempts",
         type=int,
         default=DEFAULT_MAX_ATTEMPTS,
@@ -325,6 +398,7 @@ def parse_args(argv: list[str] | None = None) -> HarnessConfig:
     return HarnessConfig(
         goal=args.goal,
         tasks_file=args.tasks_file.resolve(),
+        events_file=args.events_file.resolve(),
         plan_only=args.plan_only,
         max_attempts=args.max_attempts,
         orchestrator_model=args.orchestrator_model,
@@ -361,13 +435,26 @@ def main(argv: list[str] | None = None) -> int:
             if remaining:
                 ids: list[str] = [t.id for t in remaining]
                 print(f"Stopped with {len(remaining)} unfinished task(s): {ids}")
+                emit_event(
+                    config.events_file,
+                    "loop_stopped",
+                    detail=clip_detail(f"unfinished: {ids}"),
+                )
                 return 1
             print("All tasks completed.")
+            emit_event(config.events_file, "loop_completed")
             return 0
 
         task: Task = queue[0]
         task.status = "in_progress"
         task.attempts += 1
+        started_at: float = time.time()
+        emit_event(
+            config.events_file,
+            "task_started",
+            task=task.id,
+            attempt=task.attempts,
+        )
         save_tasks(config.tasks_file, tasks)
 
         print(f"[{task.id}] Attempt {task.attempts}/{config.max_attempts}: {task.title}")
@@ -379,6 +466,14 @@ def main(argv: list[str] | None = None) -> int:
             gate_result: GateResult = run_gates(cwd=worktree_path, extra_cmd=task.verify)
             if not gate_result.passed:
                 print(f"[{task.id}] Gate failed.")
+                emit_event(
+                    config.events_file,
+                    "gate_failed",
+                    task=task.id,
+                    attempt=task.attempts,
+                    duration_s=round(time.time() - started_at, 3),
+                    detail=clip_detail(first_line(gate_result.error_output)),
+                )
                 handle_failure(task, tasks, config, gate_result.error_output)
                 continue
 
@@ -390,6 +485,14 @@ def main(argv: list[str] | None = None) -> int:
             if not review_result.passed:
                 issues_text: str = "Reviewer issues:\n- " + "\n- ".join(review_result.issues)
                 print(f"[{task.id}] Review failed.")
+                emit_event(
+                    config.events_file,
+                    "review_failed",
+                    task=task.id,
+                    attempt=task.attempts,
+                    duration_s=round(time.time() - started_at, 3),
+                    detail=clip_detail(first_issue(review_result)),
+                )
                 handle_failure(task, tasks, config, issues_text)
                 continue
 
@@ -397,9 +500,24 @@ def main(argv: list[str] | None = None) -> int:
             task.status = "done"
             task.last_error = None
             save_tasks(config.tasks_file, tasks)
+            emit_event(
+                config.events_file,
+                "task_completed",
+                task=task.id,
+                attempt=task.attempts,
+                duration_s=round(time.time() - started_at, 3),
+            )
             print(f"[{task.id}] Merged & done.")
         except Exception as exc:
             print(f"[{task.id}] Error: {exc}")
+            emit_event(
+                config.events_file,
+                "task_failed",
+                task=task.id,
+                attempt=task.attempts,
+                duration_s=round(time.time() - started_at, 3),
+                detail=clip_detail(f"{type(exc).__name__}: {exc}"),
+            )
             handle_failure(task, tasks, config, str(exc)[-2000:])
 
 

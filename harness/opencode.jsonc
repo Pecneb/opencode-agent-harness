@@ -7,25 +7,39 @@
       "name": "Ollama",
       "options": {
         "baseURL": "http://localhost:11434/v1"
-      },
-      "models": {
-        "glm-5.4": { "name": "glm-5.4" },
-        "minimax-m3.1-flash": { "name": "minimax-m3.1-flash" },
-        "deepseek-v4.1-flash": { "name": "deepseek-v4.1-flash" }
       }
     }
   },
   "mcp": {
     "codegraph": {
       "type": "local",
-      "command": ["codegraph", "serve"],
+      "command": [
+        "codegraph",
+        "serve"
+      ],
       "disabled": true
     }
   },
   "permissions": [
-    { "action": "bash", "resource": "git push*", "effect": "deny" },
-    { "action": "bash", "resource": "kubectl apply*", "effect": "deny" },
-    { "action": "bash", "resource": "kubectl delete*", "effect": "deny" },
-    { "action": "bash", "resource": "rm -rf*", "effect": "deny" }
+    {
+      "action": "bash",
+      "resource": "git push*",
+      "effect": "deny"
+    },
+    {
+      "action": "bash",
+      "resource": "kubectl apply*",
+      "effect": "deny"
+    },
+    {
+      "action": "bash",
+      "resource": "kubectl delete*",
+      "effect": "deny"
+    },
+    {
+      "action": "bash",
+      "resource": "rm -rf*",
+      "effect": "deny"
+    }
   ]
 }

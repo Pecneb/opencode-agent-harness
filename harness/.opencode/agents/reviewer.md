@@ -1,7 +1,7 @@
 ---
 description: Read-only diff reviewer verifying changes against task spec and standards
 mode: subagent
-model: ollama/deepseek-v4.1-flash
+model: ollama/deepseek-v4.1-flash:cloud
 steps: 6
 permissions:
   - action: edit

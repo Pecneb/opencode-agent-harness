@@ -1,7 +1,7 @@
 ---
 description: Implements one scoped task inside an isolated worktree
 mode: subagent
-model: ollama/minimax-m3.1-flash
+model: ollama/minimax-m3.1-flash:cloud
 steps: 25
 ---
 You are the Implementer. Execute ONLY the assigned task.
